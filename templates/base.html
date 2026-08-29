@@ -1,0 +1,48 @@
+{# The shared page skeleton. Every other template starts with
+   {% extends "base.html" %} and fills in the blocks below, so the header,
+   navigation, flash messages and footer are written only once. #}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Noise Prediction{% endblock %} &middot; NoiseML</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+<header>
+  <a class="brand" href="{{ url_for('index') }}">
+    Noise Prediction &amp; Study Suitability
+  </a>
+  <nav>
+    <a href="{{ url_for('index') }}">Dashboard</a>
+    <a href="{{ url_for('locations_list') }}">Locations</a>
+    <a href="{{ url_for('records_list') }}">Noise Records</a>
+    <a href="{{ url_for('analysis') }}">Analysis</a>
+    <a href="{{ url_for('predict') }}">Predict</a>
+    <a href="{{ url_for('evaluate') }}">Evaluate</a>
+    <a href="{{ url_for('about') }}">About</a>
+  </nav>
+</header>
+
+<main>
+  {# Messages set with flash() in a route, shown once on the next page. #}
+  {% for category, message in get_flashed_messages(with_categories=true) %}
+    <p class="flash flash-{{ category }}">{{ message }}</p>
+  {% endfor %}
+
+  <h1>{% block heading %}{% endblock %}</h1>
+
+  {% block content %}{% endblock %}
+</main>
+
+<footer>
+  <p>
+    Study suitability threshold: <strong>{{ threshold_text }} dB</strong>
+    &middot; Dataset: <strong>synthetic</strong> (generated, not measured)
+  </p>
+</footer>
+
+</body>
+</html>

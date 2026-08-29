@@ -1,0 +1,429 @@
+{% extends "base.html" %}
+{% block title %}Analysis{% endblock %}
+{% block heading %}Analysis{% endblock %}
+
+{% block content %}
+
+{% if not analysis %}
+
+<p class="notice">
+  There is nothing to analyse yet. Load the generated dataset with
+  <code>python data/generate_dataset.py</code> followed by
+  <code>python scripts/seed_db.py</code>, or add some readings by hand.
+</p>
+
+{% else %}
+
+{% set overall = analysis.overall %}
+
+<p class="lead">
+  Every figure on this page is worked out from the
+  {{ overall.readings }} readings currently in the database, using Pandas.
+  Nothing here involves the machine-learning model &mdash; this is a description
+  of the data as it stands.
+</p>
+
+<p class="notice">
+  These readings are generated, not measured. See
+  <a href="{{ url_for('about') }}">About</a> for how they are produced.
+</p>
+
+<h2>The dataset as a whole</h2>
+
+<div class="stats">
+  <div class="stat">
+    <span class="stat-value">{{ overall.readings }}</span>
+    <span class="stat-label">Readings</span>
+  </div>
+  <div class="stat">
+    <span class="stat-value">{{ overall.locations }}</span>
+    <span class="stat-label">Locations</span>
+  </div>
+  <div class="stat">
+    <span class="stat-value">{{ overall.days }}</span>
+    <span class="stat-label">Days covered</span>
+  </div>
+  <div class="stat">
+    <span class="stat-value">{{ "%.1f"|format(overall.mean) }}</span>
+    <span class="stat-label">Mean level (dB)</span>
+  </div>
+</div>
+
+<p class="muted">
+  {{ overall.date_from.isoformat() }} to {{ overall.date_to.isoformat() }},
+  {{ "%02d"|format(overall.first_hour) }}:00 to
+  {{ "%02d"|format(overall.last_hour) }}:00 each day.
+  Sources:
+  {% for source_name, count in overall.sources %}
+    {{ source_name }} ({{ count }}){% if not loop.last %}, {% endif %}
+  {% endfor %}
+</p>
+
+<table class="narrow">
+  <tbody>
+    <tr><th>Mean</th><td class="num">{{ "%.1f"|format(overall.mean) }} dB</td></tr>
+    <tr><th>Median</th><td class="num">{{ "%.1f"|format(overall.median) }} dB</td></tr>
+    <tr>
+      <th>Standard deviation</th>
+      <td class="num">{{ "%.1f"|format(overall.std) }} dB</td>
+    </tr>
+    <tr><th>Quietest reading</th><td class="num">{{ "%.1f"|format(overall.min) }} dB</td></tr>
+    <tr>
+      <th>Lower quartile</th>
+      <td class="num">{{ "%.1f"|format(overall.lower_quartile) }} dB</td>
+    </tr>
+    <tr>
+      <th>Upper quartile</th>
+      <td class="num">{{ "%.1f"|format(overall.upper_quartile) }} dB</td>
+    </tr>
+    <tr><th>Loudest reading</th><td class="num">{{ "%.1f"|format(overall.max) }} dB</td></tr>
+    <tr>
+      <th>Quietest hour overall</th>
+      <td class="num">{{ "%02d"|format(overall.quietest_hour) }}:00</td>
+    </tr>
+    <tr>
+      <th>Busiest hour overall</th>
+      <td class="num">{{ "%02d"|format(overall.noisiest_hour) }}:00</td>
+    </tr>
+  </tbody>
+</table>
+
+<p class="muted">
+  These come from <code>describe()</code> on the noise column, plus the median
+  and the hourly averages.
+</p>
+
+<h2>By location</h2>
+
+<p>
+  Quietest first. The standard deviation says how much a location varies:
+  a library is much the same all day, a lecture hall is not.
+</p>
+
+{# Wide tables are wrapped in .scroll-x so that they scroll inside their own
+   box on a narrow screen, instead of pushing the whole page sideways. On a
+   wide screen the wrapper does nothing at all. #}
+<div class="scroll-x">
+  <table>
+    <thead>
+      <tr>
+        <th>Location</th>
+        <th>Category</th>
+        <th class="num">Readings</th>
+        <th class="num">Mean</th>
+        <th class="num">Median</th>
+        <th class="num">Std dev</th>
+        <th class="num">Min</th>
+        <th class="num">Max</th>
+        <th class="num">Quietest hour</th>
+        <th class="num">Busiest hour</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in analysis.by_location %}
+      <tr>
+        <td>{{ row.location }}</td>
+        <td>{{ row.category }}</td>
+        <td class="num">{{ row.count }}</td>
+        {# is_suitable() is the shared rule from suitability.py, not a
+           comparison written out again here. #}
+        <td class="num {% if not is_suitable(row.mean) %}hot{% endif %}">
+          {{ "%.1f"|format(row.mean) }}
+        </td>
+        <td class="num">{{ "%.1f"|format(row.median) }}</td>
+        <td class="num">{{ "%.1f"|format(row.std) }}</td>
+        <td class="num">{{ "%.1f"|format(row.min) }}</td>
+        <td class="num">{{ "%.1f"|format(row.max) }}</td>
+        <td class="num">{{ "%02d"|format(row.quietest_hour) }}:00</td>
+        <td class="num">{{ "%02d"|format(row.noisiest_hour) }}:00</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<p class="muted">
+  A shaded mean fails the {{ threshold_text }} dB study rule &mdash; the same
+  <code>is_suitable()</code> check that produces the verdict on the
+  <a href="{{ url_for('predict') }}">prediction page</a>. This is the average
+  across every hour and every day, so a shaded location can still be quiet at
+  some times &mdash; which is the point of predicting per hour rather than per
+  location.
+</p>
+
+<h2>By hour of the day</h2>
+
+<p>Averaged over every location and every date.</p>
+
+<div class="scroll-x">
+  <table>
+    <thead>
+      <tr>
+        <th class="num">Hour</th>
+        <th class="num">Readings</th>
+        <th class="num">Mean</th>
+        <th class="num">Median</th>
+        <th class="num">Min</th>
+        <th class="num">Max</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in analysis.by_hour %}
+      <tr>
+        <td class="num">{{ "%02d"|format(row.hour) }}:00</td>
+        <td class="num">{{ row.count }}</td>
+        <td class="num {% if not is_suitable(row.mean) %}hot{% endif %}">
+          {{ "%.1f"|format(row.mean) }}
+        </td>
+        <td class="num">{{ "%.1f"|format(row.median) }}</td>
+        <td class="num">{{ "%.1f"|format(row.min) }}</td>
+        <td class="num">{{ "%.1f"|format(row.max) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>By day of the week</h2>
+
+<p>
+  The reading counts are not equal, because 30 days is not a whole number of
+  weeks &mdash; some weekdays occur five times and others four. Compare the
+  averages, not the counts.
+</p>
+
+<div class="scroll-x">
+  <table>
+    <thead>
+      <tr>
+        <th>Day</th>
+        <th class="num">Readings</th>
+        <th class="num">Mean</th>
+        <th class="num">Median</th>
+        <th class="num">Min</th>
+        <th class="num">Max</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in analysis.by_day_of_week %}
+      <tr>
+        <td>{{ row.day_of_week }}</td>
+        <td class="num">{{ row.count }}</td>
+        <td class="num {% if not is_suitable(row.mean) %}hot{% endif %}">
+          {{ "%.1f"|format(row.mean) }}
+        </td>
+        <td class="num">{{ "%.1f"|format(row.median) }}</td>
+        <td class="num">{{ "%.1f"|format(row.min) }}</td>
+        <td class="num">{{ "%.1f"|format(row.max) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Weekday against weekend</h2>
+
+<p>
+  The change is the weekend average minus the weekday average, so a negative
+  number means the place gets quieter at the weekend. It does not move the same
+  way everywhere: teaching rooms empty out, hostels and sports grounds fill up.
+</p>
+
+<div class="scroll-x">
+  <table>
+    <thead>
+      <tr>
+        <th>Location</th>
+        <th class="num">Weekday mean</th>
+        <th class="num">Weekend mean</th>
+        <th class="num">Change</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in analysis.weekday_vs_weekend %}
+      <tr>
+        <td>{{ row.location }}</td>
+        <td class="num">{{ "%.1f"|format(row.weekday) }}</td>
+        <td class="num">{{ "%.1f"|format(row.weekend) }}</td>
+        <td class="num {% if row.change > 0 %}up{% else %}down{% endif %}">
+          {{ "%+.1f"|format(row.change) }}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>By kind of place</h2>
+
+<div class="scroll-x">
+  <table>
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th class="num">Locations</th>
+        <th class="num">Readings</th>
+        <th class="num">Mean</th>
+        <th class="num">Min</th>
+        <th class="num">Max</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in analysis.by_category %}
+      <tr>
+        <td>{{ row.category }}</td>
+        <td class="num">{{ row.locations }}</td>
+        <td class="num">{{ row.count }}</td>
+        <td class="num {% if not is_suitable(row.mean) %}hot{% endif %}">
+          {{ "%.1f"|format(row.mean) }}
+        </td>
+        <td class="num">{{ "%.1f"|format(row.min) }}</td>
+        <td class="num">{{ "%.1f"|format(row.max) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Each location, hour by hour</h2>
+
+<p>
+  Average level in dB. Shaded cells are above the {{ threshold_text }} dB
+  threshold; a dash means that location has no readings at that hour, so there is
+  nothing to judge either way. This is the most useful table on the page: the
+  shape of the day is different in every place, so the location and the hour
+  cannot be judged separately from one another.
+</p>
+
+<div class="scroll-x">
+  <table class="grid">
+    <thead>
+      <tr>
+        <th>Location</th>
+        {% for hour in analysis.location_by_hour.hours %}
+          <th class="num">{{ "%02d"|format(hour) }}</th>
+        {% endfor %}
+      </tr>
+    </thead>
+    <tbody>
+      {% for row in analysis.location_by_hour.rows %}
+      <tr>
+        <td>{{ row.location }}</td>
+        {% for cell in row.cells %}
+          {% if cell %}
+            <td class="num {% if not cell.suitable %}hot{% endif %}">
+              {{ "%.0f"|format(cell.mean) }}
+            </td>
+          {% else %}
+            <td class="num muted">&mdash;</td>
+          {% endif %}
+        {% endfor %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+
+<h2>Charts</h2>
+
+{% if not charts %}
+
+  <p class="notice">
+    <strong>The charts have not been drawn yet.</strong> They are saved as PNG
+    files by a separate script, so that no page view has to draw them. Run:
+  </p>
+
+  <pre>python charts.py</pre>
+
+  <p>Then reload this page.</p>
+
+{% else %}
+
+  <p>
+    The same figures as the tables above. They are drawn with Matplotlib on the
+    server by <code>python charts.py</code> and saved as PNG files &mdash;
+    nothing is plotted in the browser. Run that script again after adding
+    readings, or the charts will still show the old ones.
+  </p>
+
+  {% if "average_by_location.png" in charts %}
+    <h3>Average level by location</h3>
+
+    <p>
+      A green bar passes the {{ threshold_text }} dB study rule and a red one
+      does not, decided by the same <code>is_suitable()</code> check as the
+      shaded cells above. The bars start at zero, so their lengths can be
+      compared directly.
+    </p>
+
+    <p>
+      <img class="chart"
+           src="{{ url_for('static', filename='charts/average_by_location.png') }}"
+           alt="Horizontal bar chart of the mean noise level for each location,
+                quietest first, with a line marking the study threshold">
+    </p>
+  {% endif %}
+
+  {% if "average_by_hour.png" in charts %}
+    <h3>Average level by hour, one line per location</h3>
+
+    <p>
+      The lines are not parallel, and that is the reason the model needs the
+      location and the hour together rather than one at a time. The cafeteria
+      spikes at lunch, the roadside at going-home time, the library barely
+      moves all day. It is also why linear regression scored so much worse than
+      the tree models on the
+      <a href="{{ url_for('evaluate') }}">evaluation page</a>: adding one number
+      per location to one number per hour cannot express a peak that belongs to
+      one particular combination of the two.
+    </p>
+
+    <p>
+      <img class="chart"
+           src="{{ url_for('static', filename='charts/average_by_hour.png') }}"
+           alt="Line chart of mean noise level against hour of the day, with one
+                line for each location and a line marking the study threshold">
+    </p>
+  {% endif %}
+
+  {% if "level_distribution.png" in charts %}
+    <h3>How the readings are spread out</h3>
+
+    <p>
+      Every average above hides this. The readings do not cluster around one
+      level &mdash; they run from a quiet reading room to a busy road, with the
+      shaded band showing the part of the range the study rule rejects.
+    </p>
+
+    <p>
+      <img class="chart"
+           src="{{ url_for('static', filename='charts/level_distribution.png') }}"
+           alt="Histogram of all noise readings, with the region above the study
+                threshold shaded and lines marking the threshold and the mean">
+    </p>
+  {% endif %}
+
+  {% if "average_by_day_of_week.png" in charts %}
+    <h3>Average level by day of the week</h3>
+
+    <p>
+      The bars start at zero and come out much the same height, which is the
+      finding rather than a fault in the chart: the day of the week moves the
+      level by about a decibel where the location moves it by nearly thirty.
+      Cutting the axis short would have turned that small difference into a
+      dramatic one.
+    </p>
+
+    <p>
+      <img class="chart"
+           src="{{ url_for('static', filename='charts/average_by_day_of_week.png') }}"
+           alt="Bar chart of the mean noise level for each day of the week,
+                Monday to Sunday, with the weekend bars shaded lighter">
+    </p>
+  {% endif %}
+
+{% endif %}
+
+{% endif %}
+
+{% endblock %}

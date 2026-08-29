@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Noise Records{% endblock %}
+{% block heading %}Noise Records{% endblock %}
+
+{% block content %}
+
+<p class="toolbar">
+  <a class="button" href="{{ url_for('record_add') }}">Add reading</a>
+</p>
+
+{# Filter by location. A GET form, because filtering only reads data --
+   submitting it just puts ?location=<id> in the address bar. #}
+<form method="GET" action="{{ url_for('records_list') }}" class="filter">
+  <label for="location">Show location</label>
+  <select name="location" id="location">
+    <option value="">All locations</option>
+    {% for location in locations %}
+      <option value="{{ location.id }}"
+              {% if location.id == selected_location_id %}selected{% endif %}>
+        {{ location.name }}
+      </option>
+    {% endfor %}
+  </select>
+  <button type="submit">Apply</button>
+  {% if selected_location_id %}
+    <a href="{{ url_for('records_list') }}">Clear filter</a>
+  {% endif %}
+</form>
+
+{% if pagination.items %}
+
+<p class="muted">
+  {{ pagination.total }} reading(s) match
+  {% if pagination.pages > 1 %}
+    &middot; page {{ pagination.page }} of {{ pagination.pages }}
+  {% endif %}
+</p>
+
+<table>
+  <thead>
+    <tr>
+      <th>ID</th>
+      <th>Location</th>
+      <th>Date</th>
+      <th>Day</th>
+      <th class="num">Hour</th>
+      <th class="num">Level (dB)</th>
+      <th>Source</th>
+      <th>Notes</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for record in pagination.items %}
+    <tr>
+      <td>{{ record.id }}</td>
+      <td>{{ record.location.name }}</td>
+      <td>{{ record.recorded_date.isoformat() }}</td>
+      {# The weekday is worked out from the date whenever it is needed. It is
+         deliberately not stored as a column -- storing it would mean the same
+         fact lived in two places and could disagree. #}
+      <td>{{ record.recorded_date.strftime("%a") }}</td>
+      <td class="num">{{ "%02d:00"|format(record.hour) }}</td>
+      <td class="num">{{ "%.1f"|format(record.noise_db) }}</td>
+      <td>{{ record.source }}</td>
+      <td>{{ record.notes or "" }}</td>
+      <td class="actions">
+        <a href="{{ url_for('record_edit', record_id=record.id) }}">Edit</a>
+        <form method="POST"
+              action="{{ url_for('record_delete', record_id=record.id) }}"
+              onsubmit="return confirm('Delete record #{{ record.id }}?')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          {# Carries the current filter through the delete so the user lands
+             back on the same filtered list. #}
+          <input type="hidden" name="location" value="{{ selected_location_id or '' }}">
+          <button type="submit" class="danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% if pagination.pages > 1 %}
+<p class="pager">
+  {% if pagination.has_prev %}
+    <a href="{{ url_for('records_list', location=selected_location_id, page=pagination.prev_num) }}">&laquo; Previous</a>
+  {% else %}
+    <span class="muted">&laquo; Previous</span>
+  {% endif %}
+
+  {# iter_pages() yields page numbers around the current one, with None where
+     numbers are skipped. #}
+  {% for page_number in pagination.iter_pages() %}
+    {% if page_number is none %}
+      <span class="muted">&hellip;</span>
+    {% elif page_number == pagination.page %}
+      <strong>{{ page_number }}</strong>
+    {% else %}
+      <a href="{{ url_for('records_list', location=selected_location_id, page=page_number) }}">{{ page_number }}</a>
+    {% endif %}
+  {% endfor %}
+
+  {% if pagination.has_next %}
+    <a href="{{ url_for('records_list', location=selected_location_id, page=pagination.next_num) }}">Next &raquo;</a>
+  {% else %}
+    <span class="muted">Next &raquo;</span>
+  {% endif %}
+</p>
+{% endif %}
+
+{% else %}
+<p class="notice">
+  {% if pagination.total %}
+    {# There are readings, but not on the page that was asked for. #}
+    There is no page {{ pagination.page }}.
+    <a href="{{ url_for('records_list', location=selected_location_id) }}">Back to page 1</a>.
+  {% elif selected_location_id %}
+    No readings recorded for this location yet.
+    <a href="{{ url_for('records_list') }}">Show all locations</a>.
+  {% else %}
+    No readings yet. <a href="{{ url_for('record_add') }}">Add one by hand</a>, or
+    load the generated dataset with <code>python data/generate_dataset.py</code>
+    followed by <code>python scripts/seed_db.py</code>.
+  {% endif %}
+</p>
+{% endif %}
+
+{% endblock %}

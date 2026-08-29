@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Locations{% endblock %}
+{% block heading %}Locations{% endblock %}
+
+{% block content %}
+
+<p class="toolbar">
+  <a class="button" href="{{ url_for('location_add') }}">Add location</a>
+</p>
+
+{% if rows %}
+<table>
+  <thead>
+    <tr>
+      <th>ID</th>
+      <th>Name</th>
+      <th>Category</th>
+      <th>Description</th>
+      <th class="num">Readings</th>
+      <th class="num">Average dB</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {# Each row of the query is a (Location, count, average) tuple,
+       unpacked here into three names. #}
+    {% for location, reading_count, average_db in rows %}
+    <tr>
+      <td>{{ location.id }}</td>
+      <td>{{ location.name }}</td>
+      <td>{{ location.category }}</td>
+      <td>{{ location.description or "" }}</td>
+      <td class="num">
+        {% if reading_count %}
+          <a href="{{ url_for('records_list', location=location.id) }}">{{ reading_count }}</a>
+        {% else %}
+          0
+        {% endif %}
+      </td>
+      <td class="num">
+        {% if average_db is not none %}{{ "%.1f"|format(average_db) }}{% else %}&mdash;{% endif %}
+      </td>
+      <td class="actions">
+        <a href="{{ url_for('location_edit', location_id=location.id) }}">Edit</a>
+        {# Deleting changes data, so it is a POST form and not a link.
+           The confirm() dialog is the only JavaScript in this project. #}
+        <form method="POST"
+              action="{{ url_for('location_delete', location_id=location.id) }}"
+              onsubmit="return confirm('Delete {{ location.name }} and its {{ reading_count }} reading(s)? This cannot be undone.')">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button type="submit" class="danger">Delete</button>
+        </form>
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+<p class="muted">
+  Deleting a location also deletes all of its readings, because the
+  relationship between the two tables is set to cascade deletes.
+</p>
+
+{% else %}
+<p class="notice">
+  No locations yet. <a href="{{ url_for('location_add') }}">Add the first one</a>
+  &mdash; for example "Central Library" in the Library category.
+</p>
+{% endif %}
+
+{% endblock %}

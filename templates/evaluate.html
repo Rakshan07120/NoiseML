@@ -1,0 +1,317 @@
+{% extends "base.html" %}
+{% block title %}Evaluate{% endblock %}
+{% block heading %}How the model was chosen{% endblock %}
+
+{% block content %}
+
+{% if not report %}
+
+  <p class="notice">
+    <strong>There is no training report yet.</strong> This page reads
+    <code>ml/artifacts/metrics.json</code>, which the training script writes and
+    which is deliberately not kept in version control. Run:
+  </p>
+
+  <pre>python ml/train_model.py</pre>
+
+  <p>
+    Then reload this page. If the database is empty, load the dataset first with
+    <code>python data/generate_dataset.py</code> and
+    <code>python scripts/seed_db.py</code>.
+  </p>
+
+{% else %}
+
+  <p class="lead">
+    Four models were trained on the same data and compared. Every figure on this
+    page is read from <code>ml/artifacts/metrics.json</code>, written by
+    <code>ml/train_model.py</code> when it last ran, so the page always describes
+    the model file that is actually making the predictions.
+  </p>
+
+  <p class="notice">
+    <strong>Measured on synthetic data.</strong> These scores were obtained from
+    the generated dataset described on the
+    <a href="{{ url_for('about') }}">About page</a>, not from real sound-level
+    measurements. The generator adds random variation to every reading that no
+    model can predict, which puts a floor under the error columns below.
+  </p>
+
+  <h2>The comparison</h2>
+
+  <p>
+    Errors are in dB, so lower is better in the first five columns and higher is
+    better for R&sup2;. The models were ranked on <strong>CV RMSE</strong> &mdash;
+    cross-validated error on the training rows only.
+  </p>
+
+  <div class="scroll-x">
+    <table>
+      <thead>
+        <tr>
+          <th>Model</th>
+          <th class="num">CV RMSE</th>
+          <th class="num">test MAE</th>
+          <th class="num">test MSE</th>
+          <th class="num">test RMSE</th>
+          <th class="num">test R&sup2;</th>
+          <th class="num">train RMSE</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for model in report.models %}
+          <tr {% if model.name == report.selection.best_model %}class="chosen"{% endif %}>
+            <td>
+              {{ model.name }}
+              {% if model.name == report.selection.best_model %}
+                <strong>&larr; chosen</strong>
+              {% endif %}
+            </td>
+            <td class="num">{{ "%.3f"|format(model.cv.rmse) }}</td>
+            <td class="num">{{ "%.3f"|format(model.test.mae) }}</td>
+            <td class="num">{{ "%.3f"|format(model.test.mse) }}</td>
+            <td class="num">{{ "%.3f"|format(model.test.rmse) }}</td>
+            <td class="num">{{ "%.3f"|format(model.test.r2) }}</td>
+            <td class="num">{{ "%.3f"|format(model.train.rmse) }}</td>
+          </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <p>
+    <strong>{{ report.selection.best_model }}</strong> was chosen:
+    {{ report.selection.rule }}.
+  </p>
+
+  <h3>Reading the four metrics</h3>
+
+  <table>
+    <thead>
+      <tr><th>Metric</th><th>What it says</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td><strong>MAE</strong></td>
+        <td>Mean absolute error. The average size of the mistake, in dB. Reads
+            directly: &ldquo;typically wrong by this much&rdquo;.</td>
+      </tr>
+      <tr>
+        <td><strong>MSE</strong></td>
+        <td>Mean squared error. Errors squared before averaging, so a few large
+            misses count for much more than many small ones. Its units are dB
+            squared, which is why it is not quoted as an accuracy.</td>
+      </tr>
+      <tr>
+        <td><strong>RMSE</strong></td>
+        <td>The square root of MSE, back in dB. Still punishes large misses, but
+            comparable with MAE. RMSE noticeably above MAE means the errors are
+            uneven.</td>
+      </tr>
+      <tr>
+        <td><strong>R&sup2;</strong></td>
+        <td>The share of the variation in the readings the model accounts for.
+            1.0 is perfect; 0.0 is no better than always predicting the average.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>Why the ranking comes out this way</h2>
+
+  <p>
+    The <strong>dummy</strong> predicts the average level and ignores the
+    question entirely. Its R&sup2; of about zero is not a bug &mdash; it is the
+    line the other three have to beat to have learned anything at all.
+  </p>
+
+  <p>
+    <strong>Linear regression</strong> adds up one number per location, one per
+    hour and one per weekday. That means it cannot represent &ldquo;the cafeteria
+    is loud at lunch <em>specifically</em>&rdquo;, because that is a combination
+    of two features rather than the sum of them. It captures the broad pattern
+    and misses the interaction.
+  </p>
+
+  <p>
+    The <strong>tree</strong> models split on combinations of features, so they
+    can. Most of the gap between linear regression and the trees is exactly that.
+    The single tree fits its training rows more closely than it manages on unseen
+    ones &mdash; compare its train RMSE with its test RMSE in the table. The
+    <strong>forest</strong> averages many trees fitted to different samples of
+    the data, which gives up a little of that closeness in exchange for a better
+    score on readings it has not seen.
+  </p>
+
+  <h2>Exactly what was trained</h2>
+
+  <p>
+    Recorded at training time, not written by hand:
+  </p>
+
+  <table>
+    <tbody>
+      <tr>
+        <th>Trained at</th>
+        <td>{{ report.trained_at|replace("T", " ") }}</td>
+      </tr>
+      <tr>
+        <th>Target</th>
+        <td><code>{{ report.features.target }}</code> &mdash; the noise level in dB</td>
+      </tr>
+      <tr>
+        <th>Features</th>
+        <td>
+          {% for name in report.features.inputs %}
+            <code>{{ name }}</code>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+          <span class="hint">
+            The date is used only to derive <code>day_of_week</code> and is then
+            dropped, so the model learns &ldquo;Fridays are loud&rdquo; rather
+            than memorising individual dates.
+          </span>
+        </td>
+      </tr>
+      <tr>
+        <th>Encoding</th>
+        <td>
+          {{ report.features.encoding }} &mdash;
+          {{ report.features.encoded_column_count }} columns
+          ({{ report.dataset.locations|length }} locations
+          + {{ report.dataset.hours|length }} hours
+          + {{ report.dataset.days_of_week|length }} weekdays)
+          <span class="hint">
+            The hour is encoded as a category rather than used as a plain number,
+            because noise does not rise steadily with the clock &mdash; 13:00 is
+            not &ldquo;twice as loud&rdquo; as 06:30.
+          </span>
+        </td>
+      </tr>
+      <tr>
+        <th>Readings used</th>
+        <td>
+          {{ report.dataset.readings_used }}
+          {% if report.dataset.readings_in_database != report.dataset.readings_used %}
+            of {{ report.dataset.readings_in_database }} in the database
+            ({{ report.dataset.readings_in_database - report.dataset.readings_used }}
+            dropped as missing or out of range)
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th>Split</th>
+        <td>
+          {{ report.split.train_rows }} for training,
+          {{ report.split.test_rows }} held back
+          ({{ (report.split.test_size * 100)|round|int }}%)
+        </td>
+      </tr>
+      <tr>
+        <th>Cross-validation</th>
+        <td>{{ report.split.cv_folds }}-fold, on the training rows only</td>
+      </tr>
+      <tr>
+        <th>Random state</th>
+        <td>
+          {{ report.split.random_state }}
+          <span class="hint">Fixed, so the same data gives the same model every run.</span>
+        </td>
+      </tr>
+      <tr>
+        <th>Hours covered</th>
+        <td>
+          {{ "%02d"|format(report.dataset.hours|first) }}:00 to
+          {{ "%02d"|format(report.dataset.hours|last) }}:00
+          ({{ report.dataset.hours|length }} of 24)
+          <span class="hint">
+            Hours with no readings have no column, so the
+            <a href="{{ url_for('predict') }}">prediction page</a> marks them as
+            outside the training data instead of guessing.
+          </span>
+        </td>
+      </tr>
+      <tr>
+        <th>Tuning</th>
+        <td>{{ report.selection.tuning }}</td>
+      </tr>
+      <tr>
+        <th>Saved model</th>
+        <td>
+          <code>{{ report.artifacts.model }}</code>, fitted on
+          {{ report.selection.saved_model_fitted_on }}
+        </td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2>How the comparison was kept honest</h2>
+
+  <ul>
+    <li>
+      {{ (report.split.test_size * 100)|round|int }}% of the readings were split
+      off before anything else and not looked at again until the end. Neither the
+      encoder, nor any model, nor the choice between models saw them.
+    </li>
+    <li>
+      The one-hot encoder sits <em>inside</em> the scikit-learn
+      <code>Pipeline</code> with the model, so cross-validation refits it from
+      scratch in every fold. Encoding the data before splitting it would let
+      information from the validation rows into the encoding.
+    </li>
+    <li>
+      Selection used cross-validated RMSE on the training rows, so the held-back
+      rows played no part in deciding which model to keep. They were scored once,
+      at the end, by the winner.
+    </li>
+    <li>
+      No hyperparameter was adjusted &mdash; every model is at its scikit-learn
+      defaults with only <code>random_state</code> fixed &mdash; so the table
+      compares the algorithms, not how much effort went into each one.
+    </li>
+    <li>
+      The saved file is the pipeline fitted on
+      {{ report.selection.saved_model_fitted_on }}. Refitting on all the readings
+      afterwards would probably give a slightly better model, but then the
+      figures above would describe a model that no longer exists.
+    </li>
+  </ul>
+
+  {% if chart_exists %}
+    <h2>The chosen model against reality</h2>
+
+    <p>
+      Each dot is one of the {{ report.split.test_rows }} held-back readings: the
+      real level along the bottom, what the model predicted up the side. A
+      perfect model would put every dot on the red line. Dots scattered evenly
+      either side of it, as here, mean the model is not systematically too high
+      or too low at any particular level.
+    </p>
+
+    <p>
+      <img class="chart"
+           src="{{ url_for('static', filename='charts/actual_vs_predicted.png') }}"
+           alt="Scatter plot of predicted against actual noise levels for the
+                held-back readings, with a diagonal line marking perfect
+                prediction">
+    </p>
+  {% endif %}
+
+  <h2>Retraining</h2>
+
+  <p>
+    The web application never trains. It loads
+    <code>{{ report.artifacts.model }}</code> and calls predict on it, which is
+    why the <a href="{{ url_for('predict') }}">prediction page</a> is quick and
+    gives the same answer for the same question. After adding or editing
+    readings, run the training script again or the predictions will ignore them:
+  </p>
+
+  <pre>python ml/train_model.py</pre>
+
+  <p class="muted">
+    That rewrites the model, this report and the chart above, and prints the same
+    comparison table to the terminal.
+  </p>
+
+{% endif %}
+
+{% endblock %}

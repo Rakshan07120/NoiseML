@@ -1,0 +1,327 @@
+{% extends "base.html" %}
+{% block title %}Predict{% endblock %}
+{% block heading %}Predict a noise level{% endblock %}
+
+{% block content %}
+
+{% if not ready %}
+
+  {# No model file yet. The artifacts are not in version control, so this is
+     what a fresh clone sees. #}
+  <p class="notice">
+    <strong>There is no trained model yet.</strong> The prediction page needs
+    the file <code>ml/artifacts/noise_model.joblib</code>, which is written by
+    the training script and is deliberately not kept in version control. Run:
+  </p>
+
+  <pre>python ml/train_model.py</pre>
+
+  <p>
+    Then reload this page. If the database is empty, load the dataset first with
+    <code>python data/generate_dataset.py</code> and
+    <code>python scripts/seed_db.py</code>.
+  </p>
+
+{% elif not have_locations %}
+
+  <p class="notice">
+    There are no locations to predict for.
+    <a href="{{ url_for('location_add') }}">Add a location</a> first.
+  </p>
+
+{% else %}
+
+  <p class="lead">
+    The model estimates the noise level for a location at a given hour on a
+    given day of the week. It was trained once by
+    <code>python ml/train_model.py</code>; this page only loads the saved model
+    and asks it a question, so it never retrains.
+  </p>
+
+  {# Each field is rendered on its own -- label, input, then that field's error
+     messages -- rather than in one automatic loop. #}
+
+  <form method="POST" class="record-form">
+
+    {{ form.csrf_token }}
+
+    <p>
+      <label for="location_id">Location</label>
+      {{ form.location_id(id="location_id") }}
+      {% for error in form.location_id.errors %}
+        <span class="error">{{ error }}</span>
+      {% endfor %}
+    </p>
+
+    <p>
+      <label for="target_date">Date</label>
+      {# No max attribute here, unlike the Add reading form: a future date is a
+         perfectly reasonable thing to ask about. #}
+      {{ form.target_date(id="target_date") }}
+      {% for error in form.target_date.errors %}
+        <span class="error">{{ error }}</span>
+      {% endfor %}
+      <span class="hint">
+        Only the day of the week is taken from this. The date itself is not a
+        feature, so any two Wednesdays give the same answer.
+      </span>
+    </p>
+
+    <p>
+      <label for="hour">Hour of day</label>
+      {{ form.hour(id="hour", type="number", min=0, max=23, step=1, placeholder="0-23") }}
+      {% for error in form.hour.errors %}
+        <span class="error">{{ error }}</span>
+      {% endfor %}
+      <span class="hint">
+        Whole hours on a 24-hour clock. 0 is midnight, 14 is 2 pm.
+        {% if coverage.missing_hour_ranges %}
+          The model has no readings for
+          {% for span in coverage.missing_hour_ranges %}
+            <strong>{{ span }}</strong>{% if not loop.last %}, {% endif %}
+          {% endfor %}
+          and will say so rather than guess.
+        {% endif %}
+      </span>
+    </p>
+
+    <p class="form-actions">
+      <button type="submit">Predict</button>
+    </p>
+
+  </form>
+
+  {% if result %}
+
+    {# An unseen value means the model has no column for it, so the prediction
+       rests on the other features. Flagged before the number, not after it. #}
+    {% if result.unseen %}
+      <p class="flash flash-error">
+        <strong>Outside the training data.</strong>
+        The model was never shown
+        {% for feature in result.unseen -%}
+          {% if feature == "hour" -%}
+            the hour <strong>{{ "%02d"|format(result.hour) }}:00</strong>
+          {%- elif feature == "location" -%}
+            the location <strong>{{ result.location }}</strong>
+          {%- else -%}
+            the day <strong>{{ result.day_of_week }}</strong>
+          {%- endif %}
+          {%- if not loop.last %}, nor {% endif %}
+        {%- endfor -%}
+        {%- if result.unseen|length > 1 -%}
+          , so it has no column for those values and treats them as absent.
+        {%- else -%}
+          , so it has no column for that value and treats it as absent.
+        {%- endif %}
+        The figure below therefore comes from the remaining features only. It is
+        what the model says, not a measurement and not an estimate of what
+        {% if result.unseen|length > 1 -%}
+          those values
+        {%- elif "hour" in result.unseen -%}
+          that hour
+        {%- else -%}
+          that value
+        {%- endif %}
+        would actually be.
+      </p>
+    {% endif %}
+
+    <h2>Prediction</h2>
+
+    {# The level is reported to one decimal place, and it is that reported figure
+       the rule is applied to -- so the comparison printed below is always exactly
+       the one the verdict came from, with no rounding gap between them. One call
+       to the shared rule serves both the wording and the styling, so those two
+       cannot disagree either. #}
+    {% set level = result.noise_db|round(1) %}
+    {% set suitable = is_suitable(level) %}
+
+    <div class="result {% if result.unseen %}result-weak{% endif %}">
+      <p class="result-value">{{ "%.1f"|format(level) }} <span>dB</span></p>
+      <p class="result-where">
+        {{ result.location }} &middot;
+        {{ result.day_of_week }} {{ result.date.strftime("%d %B %Y") }} &middot;
+        {{ "%02d"|format(result.hour) }}:00
+      </p>
+      <p class="verdict {% if suitable %}verdict-suitable{% else %}verdict-unsuitable{% endif %}">
+        {% if suitable %}
+          Suitable for studying
+        {% else %}
+          Not suitable for studying
+        {% endif %}
+      </p>
+    </div>
+
+    <h3>How that verdict was reached</h3>
+
+    <pre>{{ "%.1f"|format(level) }} dB {% if suitable %}&le;{% else %}&gt;{% endif %} {{ threshold_text }} dB threshold  &rarr;  {% if suitable %}suitable{% else %}not suitable{% endif %}</pre>
+
+    <p>
+      That is the whole rule. It is a single comparison in
+      <code>suitability.py</code> against
+      <code>STUDY_NOISE_THRESHOLD_DB</code> in <code>config.py</code>, and it is
+      inclusive &mdash; a level of exactly {{ threshold_text }} dB counts as
+      suitable. No second model is involved: the machine learning predicts the
+      level, and this decides what to do about it. The same function shades the
+      cells on the <a href="{{ url_for('analysis') }}">analysis page</a>, so the
+      tables and this verdict always agree about what counts as quiet.
+    </p>
+
+    <p class="muted">
+      Two things worth keeping in mind. The verdict is only as good as the level
+      it is applied to, and the threshold is a hard line &mdash; a reading either
+      side of it by a fraction of a dB gets the opposite answer, even though the
+      two places would sound the same. Whether {{ threshold_text }} dB is the
+      right standard is a judgement about studying, not something measured from
+      the data; it is one number in <code>config.py</code> so that it can be
+      argued with and changed.
+      {% if result.unseen %}
+        For this prediction in particular, the level it is based on is the one
+        flagged above as outside the training data, so the verdict carries the
+        same warning.
+      {% endif %}
+    </p>
+
+    <h3>What the model was given</h3>
+
+    <p>
+      These three values are the whole input. Anything not listed here &mdash;
+      the date itself, the weather, whether it is exam week &mdash; the model
+      knows nothing about.
+    </p>
+
+    <table class="narrow">
+      <thead>
+        <tr><th>Feature</th><th>Value</th><th>In the training data?</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <th>location</th>
+          <td>{{ result.location }}</td>
+          <td>
+            {% if "location" in result.unseen %}
+              <span class="verdict-bad">no</span>
+            {% else %}
+              <span class="verdict-good">yes</span>
+            {% endif %}
+          </td>
+        </tr>
+        <tr>
+          <th>hour</th>
+          <td>{{ "%02d"|format(result.hour) }}:00</td>
+          <td>
+            {% if "hour" in result.unseen %}
+              <span class="verdict-bad">no</span>
+            {% else %}
+              <span class="verdict-good">yes</span>
+            {% endif %}
+          </td>
+        </tr>
+        <tr>
+          <th>day_of_week</th>
+          <td>{{ result.day_of_week }}</td>
+          <td>
+            {% if "day_of_week" in result.unseen %}
+              <span class="verdict-bad">no</span>
+            {% else %}
+              <span class="verdict-good">yes</span>
+            {% endif %}
+          </td>
+        </tr>
+      </tbody>
+    </table>
+
+    {% if result.unseen %}
+      <p>
+        To get a real answer for
+        {% if "hour" in result.unseen %}
+          {{ "%02d"|format(result.hour) }}:00, readings need to be taken at that
+          hour
+        {% else %}
+          this, readings covering it need to be added
+        {% endif %}
+        and the model retrained with
+        <code>python ml/train_model.py</code>. Nothing else will do it: the model
+        cannot infer a value for a category it has no examples of.
+      </p>
+    {% endif %}
+
+    {% if best %}
+      <p class="muted">
+        On readings held back from training, {{ best.name }} was typically wrong
+        by <strong>{{ "%.2f"|format(best.test.mae) }} dB</strong>
+        (R&sup2; {{ "%.3f"|format(best.test.r2) }}), so treat this as an estimate
+        rather than an exact figure. The full comparison is on the
+        <a href="{{ url_for('evaluate') }}">evaluation page</a>.
+      </p>
+    {% endif %}
+
+  {% endif %}
+
+  <h2>What the model covers</h2>
+
+  <p>
+    Predictions are only as good as the readings behind them. The saved model
+    has columns for these values and nothing else:
+  </p>
+
+  <table class="narrow">
+    <tbody>
+      <tr>
+        <th>Locations</th>
+        <td>{{ coverage.locations|length }}</td>
+      </tr>
+      <tr>
+        <th>Hours covered</th>
+        <td>
+          {{ coverage.hours|length }} of 24
+          {% if coverage.missing_hour_ranges %}
+            &mdash; nothing for
+            {% for span in coverage.missing_hour_ranges %}
+              {{ span }}{% if not loop.last %}, {% endif %}
+            {% endfor %}
+          {% endif %}
+        </td>
+      </tr>
+      <tr>
+        <th>Days of the week</th>
+        <td>{{ coverage.days_of_week|length }} of 7</td>
+      </tr>
+    </tbody>
+  </table>
+
+  {% if coverage.missing_hour_ranges %}
+    <p>
+      The gap is in the generated dataset, not a fault in the model:
+      <code>data/generate_dataset.py</code> produces readings from 06:00 to
+      23:00 only, so the overnight hours have no examples to learn from. Asking
+      about them returns a figure, because the encoder is set to ignore unknown
+      values rather than fail, but the page marks it as unreliable rather than
+      passing it off as a prediction.
+    </p>
+  {% endif %}
+
+  <h2>What "suitable" means here</h2>
+
+  <p>
+    A predicted level of <strong>{{ threshold_text }} dB or below</strong> counts
+    as suitable for studying; anything above it does not. That threshold is a
+    single setting, <code>STUDY_NOISE_THRESHOLD_DB</code> in
+    <code>config.py</code>, and the comparison against it is a single function in
+    <code>suitability.py</code>. It is a rule, not a second model &mdash; there is
+    nothing in the readings that records whether a place was suitable, so a
+    classifier would have nothing to learn from except labels this rule had
+    already produced.
+  </p>
+
+  <p class="muted">
+    For reference: about 55 dB is a normal speaking voice a few metres away, and
+    the level a reading room is usually kept below. How the model was chosen and
+    how accurate it is are on the
+    <a href="{{ url_for('evaluate') }}">evaluation page</a>.
+  </p>
+
+{% endif %}
+
+{% endblock %}
