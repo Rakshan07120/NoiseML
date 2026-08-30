@@ -1,0 +1,11 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+
+instance/
+*.db
+
+ml/artifacts/
+
+.env
